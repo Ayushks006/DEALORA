@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Package } from 'lucide-react';
 
 interface SmartImageProps {
   src: string;
   alt: string;
+  fallbackSrc?: string;
   className?: string;
   aspectClassName?: string;
   priority?: 'high' | 'normal';
@@ -13,14 +14,29 @@ interface SmartImageProps {
 export function SmartImage({
   src,
   alt,
+  fallbackSrc,
   className = '',
   aspectClassName = 'aspect-[4/3]',
   priority = 'normal',
   objectFit = 'cover',
 }: SmartImageProps) {
+  const [currentSrc, setCurrentSrc] = useState(src || fallbackSrc || '');
   const [hasError, setHasError] = useState(false);
 
-  if (hasError || !src) {
+  useEffect(() => {
+    setCurrentSrc(src || fallbackSrc || '');
+    setHasError(false);
+  }, [src, fallbackSrc]);
+
+  const handleError = () => {
+    if (fallbackSrc && currentSrc !== fallbackSrc) {
+      setCurrentSrc(fallbackSrc);
+      return;
+    }
+    setHasError(true);
+  };
+
+  if (hasError || !currentSrc) {
     return (
       <div
         className={`${aspectClassName} flex w-full flex-col items-center justify-center bg-[#F2F2EF] text-[#777777] ${className}`}
@@ -38,12 +54,13 @@ export function SmartImage({
   return (
     <div className={`${aspectClassName} relative w-full overflow-hidden bg-[#F2F2EF]`}>
       <img
-        src={src}
+        src={currentSrc}
         alt={alt}
         loading={priority === 'high' ? undefined : 'lazy'}
         fetchPriority={priority === 'high' ? 'high' : undefined}
         decoding="async"
-        onError={() => setHasError(true)}
+        referrerPolicy="no-referrer"
+        onError={handleError}
         className={`h-full w-full ${
           objectFit === 'contain' ? 'object-contain p-3' : 'object-cover'
         } ${className}`}

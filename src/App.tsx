@@ -1,5 +1,6 @@
 import { Suspense, lazy } from 'react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { AuthProvider } from './hooks/useAuth';
 import { WishlistProvider } from './hooks/useWishlist';
 import { LandingPage } from './pages/LandingPage';
 import { HomePage } from './pages/HomePage';
@@ -55,23 +56,25 @@ function NotFoundPage() {
 
 export function App() {
   return (
-    <WishlistProvider>
-      <BrowserRouter>
-        <Suspense fallback={<PageLoader />}>
-          <Routes>
-            <Route path="/" element={<LandingPage />} />
-            <Route path="/home" element={<HomePage />} />
-            <Route path="/categories" element={<CategoryPage />} />
-            <Route path="/category/:slug" element={<CategoryPage />} />
-            <Route path="/product/:id" element={<ProductDetailsPage />} />
-            <Route path="/deals/:priceId" element={<PriceDealsPage />} />
-            <Route path="/search" element={<SearchResultsPage />} />
-            <Route path="/wishlist" element={<WishlistPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </Suspense>
-      </BrowserRouter>
-    </WishlistProvider>
+    <AuthProvider>
+      <WishlistProvider>
+        <BrowserRouter>
+          <Suspense fallback={<PageLoader />}>
+            <Routes>
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/home" element={<HomePage />} />
+              <Route path="/categories" element={<CategoryPage />} />
+              <Route path="/category/:slug" element={<CategoryPage />} />
+              <Route path="/product/:id" element={<ProductDetailsPage />} />
+              <Route path="/deals/:priceId" element={<PriceDealsPage />} />
+              <Route path="/search" element={<SearchResultsPage />} />
+              <Route path="/wishlist" element={<WishlistPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </Suspense>
+        </BrowserRouter>
+      </WishlistProvider>
+    </AuthProvider>
   );
 }
 

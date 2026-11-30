@@ -17,11 +17,14 @@ import { SmartImage } from '../components/common/SmartImage';
 import { PlatformBadge } from '../components/common/PlatformBadge';
 import { OfferStatusBadge } from '../components/common/OfferStatusBadge';
 import { ProductCard } from '../components/products/ProductCard';
+import { ErrorBanner, Spinner } from '../components/common/ApiStateUi';
+import { fetchSimilarProducts, useProductById } from '../services/backendApi';
 import {
   getProductById,
   getSimilarProducts,
   isProductEligible,
 } from '../services/productService';
+import { Product } from '../types/product';
 import { calculateDiscountPercentage } from '../utils/productEligibility';
 import {
   DIRECT_LINK_UNAVAILABLE_MESSAGE,
@@ -34,12 +37,38 @@ import { useWishlist } from '../hooks/useWishlist';
 export function ProductDetailsPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const product = id ? getProductById(id) : undefined;
+  const isNumericId = Boolean(id && /^\d+$/.test(id));
+  const backendState = useProductById(isNumericId && id ? id : '');
+  const localDemoProduct = id ? getProductById(id) : undefined;
+  const product = isNumericId
+    ? backendState.data ?? (backendState.isBackendUnavailable ? localDemoProduct : undefined)
+    : localDemoProduct;
   const { isWishlisted, toggleWishlist } = useWishlist();
 
+  const [similar, setSimilar] = useState<Product[]>([]);
   const [selectedImage, setSelectedImage] = useState<string>('');
   const [isZoomed, setIsZoomed] = useState(false);
   const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 });
+
+  useEffect(() => {
+    if (!product) {
+      setSimilar([]);
+      return;
+    }
+    if (product.isDemoData) {
+      setSimilar(getSimilarProducts(product, 4));
+      return;
+    }
+    const controller = new AbortController();
+    fetchSimilarProducts(product, 4, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setSimilar(items);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSimilar(getSimilarProducts(product, 4));
+      });
+    return () => controller.abort();
+  }, [product]);
 
   useEffect(() => {
     if (product) {
@@ -48,6 +77,39 @@ export function ProductDetailsPage() {
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [product]);
+
+  if (isNumericId && backendState.loading && !product) {
+    return (
+      <AppLayout>
+        <div className="flex min-h-[60vh] items-center justify-center">
+          <Spinner className="h-9 w-9" />
+        </div>
+      </AppLayout>
+    );
+  }
+
+  if (isNumericId && backendState.error && !product) {
+    return (
+      <AppLayout>
+        <div className="mx-auto max-w-2xl px-4 py-20">
+          <ErrorBanner
+            error={backendState.error}
+            isBackendUnavailable={backendState.isBackendUnavailable}
+            onRetry={() => navigate(0)}
+          />
+          <div className="mt-6 text-center">
+            <Link
+              to="/home"
+              className="inline-flex items-center gap-2 rounded-xl border border-[#EAEAEA] bg-white px-5 py-3 text-sm font-semibold text-[#191919]"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back to Active Deals
+            </Link>
+          </div>
+        </div>
+      </AppLayout>
+    );
+  }
 
   if (!product || !isProductEligible(product)) {
     return (
@@ -77,7 +139,6 @@ export function ProductDetailsPage() {
     new Set([product.image, ...product.additionalImages].filter(Boolean))
   );
   const category = getCategoryBySlug(product.category);
-  const similar = getSimilarProducts(product, 4);
   const saved = isWishlisted(product.id);
 
   // Centralized discount & savings calculation via productEligibility.ts
@@ -279,7 +340,9 @@ export function ProductDetailsPage() {
                   <OfferStatusBadge expirationTimestamp={product.expirationTimestamp} />
                   <span className="inline-flex items-center gap-1 text-[11px] text-[#777777]">
                     <Info className="h-3.5 w-3.5 text-[#6846E8]" aria-hidden="true" />
-                    Demo catalog · {formatRelativeVerified(product.lastVerifiedAt)}
+                    {product.priceVerificationStatus === 'verified'
+                      ? `Verified with ${product.platform} · ${formatRelativeVerified(product.lastVerifiedAt)}`
+                      : `Catalog snapshot · ${formatRelativeVerified(product.lastVerifiedAt)}`}
                   </span>
                 </div>
               </div>
@@ -446,6 +509,22 @@ export function ProductDetailsPage() {
                   <dt className="text-[#777777]">Data Source</dt>
                   <dd className="font-semibold text-[#191919]">
                     {product.discountSource}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 border-b border-[#F1F1EE] pb-2.5">
+                  <dt className="text-[#777777]">Price Verification</dt>
+                  <dd className="inline-flex items-center gap-1 font-medium text-[#555555]">
+                    {product.priceVerificationStatus === 'verified' ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#188B55]">
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Verified Live
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[#FF793D]">
+                        <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                        Unverified / Cached
+                      </span>
+                    )}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-4 border-b border-[#F1F1EE] pb-2.5">

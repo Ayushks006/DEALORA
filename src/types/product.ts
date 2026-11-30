@@ -33,6 +33,10 @@ export interface Product {
   isDemoData: boolean;
   /** True only when productUrl has been verified as an exact direct listing. */
   hasVerifiedDirectUrl?: boolean;
+  /** Verification status for the offer's pricing against live marketplace listings. */
+  priceVerificationStatus?: 'verified' | 'unverified' | 'cached' | 'mismatch';
+  /** Human-readable explanation of verification status or timestamp. */
+  priceVerificationNote?: string;
   productUrl: string;
   availability: AvailabilityStatus;
   /** Actual offer expiration epoch ms when reliably known; null/undefined otherwise. */

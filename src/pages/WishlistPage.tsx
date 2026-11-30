@@ -1,24 +1,55 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Heart, Sparkles, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowRight, Heart, Loader2, Sparkles, Trash2 } from 'lucide-react';
 import { AppLayout } from '../components/layout/AppLayout';
 import { ProductCard } from '../components/products/ProductCard';
 import { useWishlist } from '../hooks/useWishlist';
 import { RAW_PRODUCTS } from '../data/products';
+import { fetchProductById } from '../services/backendApi';
+import { Product } from '../types/product';
 import { isProductEligible } from '../utils/productEligibility';
 import { formatINR } from '../utils/formatters';
 
 export function WishlistPage() {
-  const { wishlistIds, removeFromWishlist, clearWishlist } = useWishlist();
+  const { wishlistIds, removeFromWishlist, clearWishlist, isSyncedRemote } = useWishlist();
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [remoteProducts, setRemoteProducts] = useState<Product[]>([]);
+  const [resolving, setResolving] = useState(false);
+
+  useEffect(() => {
+    const numericIds = wishlistIds.filter((id) => /^\d+$/.test(id));
+    if (numericIds.length === 0) {
+      setRemoteProducts([]);
+      setResolving(false);
+      return;
+    }
+    const controller = new AbortController();
+    setResolving(true);
+    Promise.allSettled(
+      numericIds.map((id) => fetchProductById(id, controller.signal))
+    ).then((results) => {
+      if (controller.signal.aborted) return;
+      const loaded: Product[] = [];
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value) loaded.push(r.value);
+      }
+      setRemoteProducts(loaded);
+      setResolving(false);
+    });
+    return () => controller.abort();
+  }, [wishlistIds]);
 
   const { savedProducts, unavailableSavedProducts } = useMemo(() => {
-    const matched = RAW_PRODUCTS.filter((p) => wishlistIds.includes(p.id));
+    const localMatched = RAW_PRODUCTS.filter((p) => wishlistIds.includes(p.id));
+    const byId = new Map<string, Product>();
+    for (const p of localMatched) byId.set(p.id, p);
+    for (const p of remoteProducts) byId.set(p.id, p);
+    const matched = Array.from(byId.values());
     return {
       savedProducts: matched.filter((p) => isProductEligible(p)),
       unavailableSavedProducts: matched.filter((p) => !isProductEligible(p)),
     };
-  }, [wishlistIds]);
+  }, [wishlistIds, remoteProducts]);
 
   const totalSavings = useMemo(
     () =>
@@ -52,7 +83,7 @@ export function WishlistPage() {
             <div>
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6846E8]">
                 <Heart className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                <span>Saved Locally</span>
+                <span>{isSyncedRemote ? 'Synced Account' : 'Saved Locally'}</span>
               </div>
               <h1 className="mt-1.5 font-display text-3xl font-extrabold tracking-tight text-[#191919] sm:text-4xl">
                 Your Saved Deals
@@ -167,7 +198,12 @@ export function WishlistPage() {
         )}
 
         {/* Active Saved Products Grid or Empty State */}
-        {savedProducts.length === 0 ? (
+        {resolving ? (
+          <div className="mt-12 flex items-center justify-center gap-2 text-sm text-[#777777]">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            <span>Loading your saved deals…</span>
+          </div>
+        ) : savedProducts.length === 0 ? (
           <div className="mt-10 rounded-2xl border border-dashed border-[#EAEAEA] bg-white px-6 py-20 text-center">
             <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#FFEDE7] text-[#FF793D]">
               <Heart className="h-7 w-7" aria-hidden="true" />

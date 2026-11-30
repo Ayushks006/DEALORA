@@ -1,7 +1,25 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
-import { Heart, Menu, User, X, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Clock, Heart, LogOut, Menu, Search, Sparkles, User, X } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
 import { useWishlist } from '../../hooks/useWishlist';
+import { BackendCategory, SearchHistorySchema } from '../../services/apiTypes';
+import {
+  fetchSearchHistory,
+  fetchUserInterests,
+  updateUserInterests,
+} from '../../services/authService';
+
+const INTEREST_CATEGORIES: BackendCategory[] = [
+  'Electronics',
+  'Clothing',
+  'Skincare',
+  'Health & Nutrition',
+  'Home & Living',
+  'Footwear',
+  'Gaming',
+  'Books',
+];
 
 const NAV_LINKS = [
   { label: 'Home', to: '/home' },
@@ -12,10 +30,28 @@ const NAV_LINKS = [
 
 export function Navbar() {
   const { wishlistIds } = useWishlist();
+  const {
+    user,
+    loading: authLoading,
+    isAuthenticated,
+    authError,
+    login,
+    signup,
+    logout,
+    clearAuthError,
+  } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const mobileDialogRef = useRef<HTMLDialogElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [nameInput, setNameInput] = useState('');
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [recentSearches, setRecentSearches] = useState<SearchHistorySchema[]>([]);
+  const [selectedInterests, setSelectedInterests] = useState<BackendCategory[]>([]);
+  const [savingPrefs, setSavingPrefs] = useState(false);
 
   const openDrawer = () => {
     mobileDialogRef.current?.showModal();
@@ -40,6 +76,62 @@ export function Navbar() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [profileOpen]);
+
+  useEffect(() => {
+    if (!profileOpen || !isAuthenticated) return;
+    let cancelled = false;
+    Promise.allSettled([fetchSearchHistory(5), fetchUserInterests()]).then(
+      ([historyRes, interestsRes]) => {
+        if (cancelled) return;
+        if (historyRes.status === 'fulfilled') {
+          setRecentSearches(historyRes.value);
+        }
+        if (interestsRes.status === 'fulfilled') {
+          const cats = interestsRes.value
+            .map((i) => i.category_name as BackendCategory | null)
+            .filter((c): c is BackendCategory => Boolean(c));
+          setSelectedInterests(cats);
+        }
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [profileOpen, isAuthenticated]);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailInput.trim() || !passwordInput) return;
+    const ok =
+      authMode === 'login'
+        ? await login({ email: emailInput.trim(), password: passwordInput })
+        : await signup({
+            name: nameInput.trim() || emailInput.trim().split('@')[0],
+            email: emailInput.trim(),
+            password: passwordInput,
+          });
+    if (ok) {
+      setPasswordInput('');
+    }
+  };
+
+  const toggleInterest = async (category: BackendCategory) => {
+    const next = selectedInterests.includes(category)
+      ? selectedInterests.filter((c) => c !== category)
+      : [...selectedInterests, category];
+    setSelectedInterests(next);
+    setSavingPrefs(true);
+    try {
+      await updateUserInterests({
+        interests: next.map((c) => ({ category: c, interest_weight: 1.0 })),
+        preferred_categories: next,
+      });
+    } catch {
+      // Keep UI responsive even if preference save fails
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#EAEAEA] bg-[#FFFFFF]/92 backdrop-blur-md">
@@ -100,8 +192,17 @@ export function Navbar() {
           })}
         </nav>
 
-        {/* Right: Wishlist + Profile + Mobile Trigger */}
+        {/* Right: Search + Wishlist + Profile + Mobile Trigger */}
         <div className="flex items-center gap-2">
+          {/* Search Icon */}
+          <Link
+            to="/search"
+            aria-label="Search deals"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#EAEAEA] bg-white text-[#191919] transition-colors hover:border-[#6846E8]/40 hover:text-[#6846E8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6846E8]"
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </Link>
+
           <Link
             to="/wishlist"
             aria-label={`Wishlist (${wishlistIds.length} saved items)`}
@@ -137,32 +238,195 @@ export function Navbar() {
               <div
                 role="region"
                 aria-label="Account preferences"
-                className="absolute right-0 mt-2 w-64 max-w-[calc(100dvw-2rem)] rounded-xl border border-[#EAEAEA] bg-white p-4 shadow-lg"
+                className="absolute right-0 mt-2 w-80 max-w-[calc(100dvw-2rem)] rounded-xl border border-[#EAEAEA] bg-white p-4 shadow-lg"
               >
-                <div className="flex items-center gap-2.5 border-b border-[#F1F1EE] pb-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#6846E8]/10 text-[#6846E8]">
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <div>
-                    <p className="font-display text-sm font-semibold text-[#191919]">
-                      Guest Explorer
-                    </p>
-                    <p className="text-xs text-[#777777]">
-                      Local session · {wishlistIds.length} saved
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-3 space-y-1.5 text-xs text-[#555555]">
-                  <p>
-                    Saved deals are stored locally in your browser. No sign-in required.
-                  </p>
-                  <Link
-                    to="/wishlist"
-                    className="mt-2 inline-flex w-full items-center justify-center rounded-lg bg-[#6846E8] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5735D9]"
-                  >
-                    Open Saved Wishlist
-                  </Link>
-                </div>
+                {isAuthenticated && user ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2.5 border-b border-[#F1F1EE] pb-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#6846E8] text-xs font-bold text-white">
+                          {user.name.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate font-display text-sm font-semibold text-[#191919]">
+                            {user.name}
+                          </p>
+                          <p className="truncate text-xs text-[#777777]">{user.email}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={logout}
+                        aria-label="Sign out"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#EAEAEA] text-[#555555] hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="mt-3 space-y-3 text-xs">
+                      <div>
+                        <p className="font-semibold text-[#191919]">
+                          Interests {savingPrefs && <span className="text-[#777777]">(saving…)</span>}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {INTEREST_CATEGORIES.map((cat) => {
+                            const active = selectedInterests.includes(cat);
+                            return (
+                              <button
+                                key={cat}
+                                type="button"
+                                onClick={() => void toggleInterest(cat)}
+                                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                  active
+                                    ? 'bg-[#6846E8] text-white'
+                                    : 'border border-[#EAEAEA] bg-[#F7F7F5] text-[#555555] hover:border-[#6846E8]/40'
+                                }`}
+                              >
+                                {cat}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {recentSearches.length > 0 && (
+                        <div>
+                          <p className="flex items-center gap-1 font-semibold text-[#191919]">
+                            <Clock className="h-3.5 w-3.5 text-[#777777]" aria-hidden="true" />
+                            Recent Searches
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {recentSearches.map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  setProfileOpen(false);
+                                  navigate(`/search?q=${encodeURIComponent(item.keyword)}`);
+                                }}
+                                className="rounded-md border border-[#EAEAEA] bg-white px-2 py-1 text-[11px] text-[#555555] hover:border-[#6846E8]/40 hover:text-[#6846E8]"
+                              >
+                                {item.keyword}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <Link
+                        to="/wishlist"
+                        className="inline-flex w-full items-center justify-center rounded-lg bg-[#6846E8] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5735D9]"
+                      >
+                        Synced Wishlist ({wishlistIds.length})
+                      </Link>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2.5 border-b border-[#F1F1EE] pb-3">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#6846E8]/10 text-[#6846E8]">
+                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <p className="font-display text-sm font-semibold text-[#191919]">
+                          Guest Explorer
+                        </p>
+                        <p className="text-xs text-[#777777]">
+                          Local session · {wishlistIds.length} saved
+                        </p>
+                      </div>
+                    </div>
+
+                    <form onSubmit={(e) => void handleAuthSubmit(e)} className="mt-3 space-y-2 text-xs">
+                      <div className="flex rounded-lg bg-[#F7F7F5] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode('login');
+                            clearAuthError();
+                          }}
+                          className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                            authMode === 'login'
+                              ? 'bg-white text-[#191919] shadow-2xs'
+                              : 'text-[#777777]'
+                          }`}
+                        >
+                          Sign In
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode('signup');
+                            clearAuthError();
+                          }}
+                          className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                            authMode === 'signup'
+                              ? 'bg-white text-[#191919] shadow-2xs'
+                              : 'text-[#777777]'
+                          }`}
+                        >
+                          Sign Up
+                        </button>
+                      </div>
+
+                      {authMode === 'signup' && (
+                        <input
+                          type="text"
+                          value={nameInput}
+                          onChange={(e) => setNameInput(e.target.value)}
+                          placeholder="Full name"
+                          aria-label="Full name"
+                          className="w-full rounded-lg border border-[#EAEAEA] px-2.5 py-2 text-xs text-[#191919] focus:border-[#6846E8] focus:outline-none"
+                        />
+                      )}
+                      <input
+                        type="email"
+                        required
+                        value={emailInput}
+                        onChange={(e) => setEmailInput(e.target.value)}
+                        placeholder="Email address"
+                        aria-label="Email address"
+                        className="w-full rounded-lg border border-[#EAEAEA] px-2.5 py-2 text-xs text-[#191919] focus:border-[#6846E8] focus:outline-none"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={passwordInput}
+                        onChange={(e) => setPasswordInput(e.target.value)}
+                        placeholder="Password (min 6 chars)"
+                        aria-label="Password"
+                        className="w-full rounded-lg border border-[#EAEAEA] px-2.5 py-2 text-xs text-[#191919] focus:border-[#6846E8] focus:outline-none"
+                      />
+
+                      {authError && (
+                        <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+                          {authError}
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={authLoading}
+                        className="inline-flex w-full items-center justify-center rounded-lg bg-[#6846E8] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5735D9] disabled:opacity-60"
+                      >
+                        {authLoading
+                          ? 'Please wait…'
+                          : authMode === 'login'
+                          ? 'Sign In'
+                          : 'Create Account'}
+                      </button>
+                    </form>
+
+                    <Link
+                      to="/wishlist"
+                      className="mt-2.5 inline-flex w-full items-center justify-center rounded-lg border border-[#EAEAEA] bg-[#F7F7F5] px-3 py-2 text-xs font-semibold text-[#191919] transition-colors hover:border-[#6846E8]/40"
+                    >
+                      Open Saved Wishlist
+                    </Link>
+                  </>
+                )}
               </div>
             )}
           </div>

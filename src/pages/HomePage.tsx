@@ -9,10 +9,13 @@ import { TrendingCarousel } from '../components/products/TrendingCarousel';
 import { CategoryGridSection } from '../components/categories/CategoryGridSection';
 import { PriceTrainSection } from '../components/deals/PriceTrainSection';
 import { ProductCard } from '../components/products/ProductCard';
+import { ErrorBanner, ProductGridSkeleton, Spinner } from '../components/common/ApiStateUi';
+import { usePickedForYou, useProducts } from '../services/backendApi';
 import {
   AI_RECOMMENDATIONS,
   BIGGEST_DISCOUNTS,
   BROWSABLE_PRODUCTS,
+  getBrowsableProducts,
   getTopFeaturedDeals,
   MAX_BROWSING_PRICE_INR,
   PRODUCTS,
@@ -25,6 +28,26 @@ export function HomePage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+
+  const pickedState = usePickedForYou({ limit: 40 }, [retryKey]);
+  const biggestDiscountsState = useProducts(
+    { sort: 'highest-discount', limit: 24 },
+    [retryKey]
+  );
+
+  const isBackendUnavailable =
+    pickedState.isBackendUnavailable || biggestDiscountsState.isBackendUnavailable;
+
+  const liveBrowsable = getBrowsableProducts(pickedState.data?.items ?? []);
+  const liveBiggest = getBrowsableProducts(biggestDiscountsState.data?.items ?? []);
+
+  const filterSource =
+    liveBrowsable.length > 0
+      ? liveBrowsable
+      : isBackendUnavailable
+      ? PRODUCTS
+      : [];
 
   const {
     filters,
@@ -33,7 +56,7 @@ export function HomePage() {
     resetFilters,
     filteredProducts,
     activeFilterCount,
-  } = useProductFilters(PRODUCTS);
+  } = useProductFilters(filterSource);
 
   useEffect(() => {
     if (!location.hash) return;
@@ -45,7 +68,26 @@ export function HomePage() {
   }, [location.hash]);
 
   const showFilteredPreview = activeFilterCount > 0 || filters.sort !== 'recommended';
+  // Preserve exact curated Top 4 Featured Deals order
   const featuredDeals = getTopFeaturedDeals(PRODUCTS, 4);
+  const pickedProducts =
+    liveBrowsable.length > 0
+      ? liveBrowsable.slice(0, 8)
+      : isBackendUnavailable
+      ? AI_RECOMMENDATIONS
+      : [];
+  const trendingProducts =
+    liveBrowsable.length > 0
+      ? liveBrowsable
+      : isBackendUnavailable
+      ? TRENDING_PRODUCTS
+      : [];
+  const biggestDiscounts =
+    liveBiggest.length > 0
+      ? liveBiggest.slice(0, 8)
+      : isBackendUnavailable
+      ? BIGGEST_DISCOUNTS
+      : [];
 
   const handleSearchSubmit = (query: string) => {
     const params = new URLSearchParams();
@@ -62,6 +104,17 @@ export function HomePage() {
   return (
     <AppLayout>
       <div className="mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-8">
+        {isBackendUnavailable && (
+          <div className="mb-4">
+            <ErrorBanner
+              error="Backend unavailable"
+              isBackendUnavailable
+              compact
+              onRetry={() => setRetryKey((k) => k + 1)}
+            />
+          </div>
+        )}
+
         {/* Section B: Search & Filters */}
         <section
           aria-label="Search and filter deals"
@@ -81,7 +134,13 @@ export function HomePage() {
               </p>
             </div>
             <span className="inline-flex w-fit items-center rounded-full border border-[#EAEAEA] bg-white px-3 py-1 text-xs font-semibold text-[#191919]">
-              {BROWSABLE_PRODUCTS.length} demo deals under {formatINR(MAX_BROWSING_PRICE_INR)}
+              {pickedState.loading ? (
+                <Spinner className="h-3.5 w-3.5" />
+              ) : liveBrowsable.length > 0 ? (
+                `${liveBrowsable.length} live deals under ${formatINR(MAX_BROWSING_PRICE_INR)}`
+              ) : (
+                `${BROWSABLE_PRODUCTS.length} demo deals under ${formatINR(MAX_BROWSING_PRICE_INR)}`
+              )}
             </span>
           </div>
 
@@ -145,18 +204,18 @@ export function HomePage() {
         <PriceTrainSection />
 
         {/* Section E: Trending Products */}
-        <TrendingCarousel products={TRENDING_PRODUCTS} />
+        <TrendingCarousel products={trendingProducts} />
 
         {/* Section F: Explore Categories */}
         <CategoryGridSection />
 
-        {/* Section G: Picked for You (AI-Ready Recommendation Grid) */}
+        {/* Section G: Picked for You */}
         <section aria-labelledby="picked-for-you-heading" className="py-10 lg:py-12">
           <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div>
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6846E8]">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>AI Deal Ranking (Demo)</span>
+                <span>{liveBrowsable.length > 0 ? 'Composite Deal Ranking' : 'Composite Deal Ranking (Demo)'}</span>
               </div>
               <h2
                 id="picked-for-you-heading"
@@ -178,11 +237,15 @@ export function HomePage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {AI_RECOMMENDATIONS.map((product) => (
-              <ProductCard key={product.id} product={product} showAiScore />
-            ))}
-          </div>
+          {pickedState.loading ? (
+            <ProductGridSkeleton count={4} />
+          ) : (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {pickedProducts.map((product) => (
+                <ProductCard key={product.id} product={product} showAiScore />
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Section H: Biggest Discounts */}
@@ -210,11 +273,15 @@ export function HomePage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {BIGGEST_DISCOUNTS.map((product) => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
+          {biggestDiscountsState.loading ? (
+            <ProductGridSkeleton count={4} />
+          ) : (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {biggestDiscounts.map((product) => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+          )}
         </section>
       </div>
 

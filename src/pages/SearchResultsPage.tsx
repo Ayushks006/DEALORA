@@ -1,15 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { RotateCcw, X } from 'lucide-react';
 import { AppLayout } from '../components/layout/AppLayout';
 import { SearchBarWithFilter } from '../components/search/SearchBarWithFilter';
 import { FilterDrawer } from '../components/filters/FilterDrawer';
 import { ProductCard } from '../components/products/ProductCard';
-import { DEFAULT_FILTERS, PRODUCTS } from '../services/productService';
-import { useProductFilters } from '../hooks/useProductFilters';
+import { ErrorBanner, ProductGridSkeleton } from '../components/common/ApiStateUi';
+import {
+  DEFAULT_FILTERS,
+  filterAndSortProducts,
+  MAX_BROWSING_PRICE_INR,
+  PRODUCTS,
+} from '../services/productService';
+import { fetchProducts, searchProducts } from '../services/backendApi';
+import {
+  hasExplicitSearchIntent,
+  isWithinBrowsingPriceLimit,
+} from '../utils/productVisibility';
 import {
   AvailabilityStatus,
   CategorySlug,
+  Product,
   ProductFilterState,
   ShoppingPlatform,
   SortOption,
@@ -33,15 +44,115 @@ function parseParamsToFilters(params: URLSearchParams): Partial<ProductFilterSta
 export function SearchResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [filters, setFilters] = useState<ProductFilterState>(() => ({
+    ...DEFAULT_FILTERS,
+    ...parseParamsToFilters(searchParams),
+  }));
+  const [liveResults, setLiveResults] = useState<Product[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [isBackendUnavailable, setIsBackendUnavailable] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+  const controllerRef = useRef<AbortController | null>(null);
 
-  const {
-    filters,
-    setFilters,
-    updateFilters,
-    resetFilters,
-    filteredProducts,
-    activeFilterCount,
-  } = useProductFilters(PRODUCTS, parseParamsToFilters(searchParams));
+  const updateFilters = useCallback((patch: Partial<ProductFilterState>) => {
+    setFilters((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const resetFilters = useCallback(() => {
+    setFilters(DEFAULT_FILTERS);
+  }, []);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (filters.category !== 'all') count += 1;
+    if (filters.minPrice || filters.maxPrice) count += 1;
+    if (filters.platforms.length > 0) count += 1;
+    if (filters.minDiscount > 0) count += 1;
+    if (filters.availability !== 'all') count += 1;
+    return count;
+  }, [filters]);
+
+  useEffect(() => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+
+    const q = filters.query.trim();
+    const explicitSearch = hasExplicitSearchIntent(q);
+    const parsedMax = filters.maxPrice ? Number(filters.maxPrice) : null;
+    const effectiveMaxPrice =
+      !explicitSearch && (parsedMax === null || Number.isNaN(parsedMax) || parsedMax > MAX_BROWSING_PRICE_INR)
+        ? String(MAX_BROWSING_PRICE_INR)
+        : filters.maxPrice;
+
+    setLoading(true);
+    setError(null);
+    setIsBackendUnavailable(false);
+
+    const request = q
+      ? searchProducts(
+          {
+            q,
+            category: filters.category,
+            platforms: filters.platforms,
+            minPrice: filters.minPrice,
+            maxPrice: effectiveMaxPrice,
+            minDiscount: filters.minDiscount,
+            sort: filters.sort,
+            limit: 60,
+          },
+          controller.signal
+        )
+      : fetchProducts(
+          {
+            category: filters.category,
+            platforms: filters.platforms,
+            minPrice: filters.minPrice,
+            maxPrice: effectiveMaxPrice,
+            minDiscount: filters.minDiscount,
+            sort: filters.sort,
+            limit: 60,
+          },
+          controller.signal
+        );
+
+    request
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        // Enforce ₹999 browsing cap for non-explicit queries
+        const items = explicitSearch
+          ? res.items
+          : res.items.filter((p) => isWithinBrowsingPriceLimit(p));
+        setLiveResults(items);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        const msg = err instanceof Error ? err.message : 'Search failed';
+        const unavailable = Boolean(
+          (err as { isNetworkError?: boolean; isTimeout?: boolean })?.isNetworkError ||
+            (err as { isNetworkError?: boolean; isTimeout?: boolean })?.isTimeout
+        );
+        setError(msg);
+        setIsBackendUnavailable(unavailable);
+        setLiveResults(null);
+        setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [filters, retryKey]);
+
+  const filteredProducts = useMemo(() => {
+    if (liveResults !== null) {
+      if (filters.availability === 'all') return liveResults;
+      return liveResults.filter((p) => p.availability === filters.availability);
+    }
+    if (isBackendUnavailable) {
+      return filterAndSortProducts(PRODUCTS, filters);
+    }
+    return [];
+  }, [liveResults, isBackendUnavailable, filters]);
 
   const syncFiltersToParams = useCallback(
     (next: ProductFilterState) => {
@@ -215,7 +326,27 @@ export function SearchResultsPage() {
         )}
 
         {/* Results Grid */}
-        {filteredProducts.length === 0 ? (
+        {isBackendUnavailable && (
+          <div className="mt-4">
+            <ErrorBanner
+              error="Backend unavailable"
+              isBackendUnavailable
+              compact
+              onRetry={() => setRetryKey((k) => k + 1)}
+            />
+          </div>
+        )}
+        {error && !isBackendUnavailable && (
+          <div className="mt-4">
+            <ErrorBanner error={error} onRetry={() => setRetryKey((k) => k + 1)} />
+          </div>
+        )}
+
+        {loading ? (
+          <div className="mt-8">
+            <ProductGridSkeleton count={4} />
+          </div>
+        ) : filteredProducts.length === 0 ? (
           <div className="mt-12 rounded-2xl border border-dashed border-[#EAEAEA] bg-white px-6 py-16 text-center">
             <h2 className="font-display text-lg font-bold text-[#191919]">
               No matching deals found

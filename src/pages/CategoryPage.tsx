@@ -5,8 +5,10 @@ import { AppLayout } from '../components/layout/AppLayout';
 import { ProductCard } from '../components/products/ProductCard';
 import { FilterDrawer } from '../components/filters/FilterDrawer';
 import { SmartImage } from '../components/common/SmartImage';
+import { ErrorBanner, ProductGridSkeleton } from '../components/common/ApiStateUi';
 import { CATEGORIES, getCategoryBySlug } from '../data/categories';
 import { PRODUCTS } from '../services/productService';
+import { useProducts } from '../services/backendApi';
 import { useProductFilters } from '../hooks/useProductFilters';
 import { SortOption } from '../types/product';
 
@@ -14,9 +16,22 @@ export function CategoryPage() {
   const { slug } = useParams<{ slug?: string }>();
   const [searchParams] = useSearchParams();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
 
   const category = slug ? getCategoryBySlug(slug) : undefined;
   const initialSub = searchParams.get('sub') ?? '';
+
+  const backendState = useProducts(
+    {
+      category: category?.slug ?? 'all',
+      sort: 'recommended',
+      limit: 100,
+    },
+    [slug, retryKey]
+  );
+
+  const baseProducts =
+    backendState.data?.items ?? (backendState.isBackendUnavailable ? PRODUCTS : []);
 
   const {
     filters,
@@ -25,7 +40,7 @@ export function CategoryPage() {
     resetFilters,
     filteredProducts,
     activeFilterCount,
-  } = useProductFilters(PRODUCTS, {
+  } = useProductFilters(baseProducts, {
     category: category ? category.slug : 'all',
     subcategory: initialSub,
   });
@@ -208,7 +223,30 @@ export function CategoryPage() {
         </div>
 
         {/* Grid */}
-        {filteredProducts.length === 0 ? (
+        {backendState.isBackendUnavailable && (
+          <div className="mt-4">
+            <ErrorBanner
+              error="Backend unavailable"
+              isBackendUnavailable
+              compact
+              onRetry={() => setRetryKey((k) => k + 1)}
+            />
+          </div>
+        )}
+        {backendState.error && !backendState.isBackendUnavailable && (
+          <div className="mt-4">
+            <ErrorBanner
+              error={backendState.error}
+              onRetry={() => setRetryKey((k) => k + 1)}
+            />
+          </div>
+        )}
+
+        {backendState.loading ? (
+          <div className="mt-8">
+            <ProductGridSkeleton count={4} />
+          </div>
+        ) : filteredProducts.length === 0 ? (
           <div className="mt-10 rounded-2xl border border-dashed border-[#EAEAEA] bg-white px-6 py-16 text-center">
             <h2 className="font-display text-lg font-bold text-[#191919]">
               No matching deals in this selection

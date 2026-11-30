@@ -4,8 +4,10 @@ import { ArrowLeft, SlidersHorizontal, Tag } from 'lucide-react';
 import { AppLayout } from '../components/layout/AppLayout';
 import { ProductCard } from '../components/products/ProductCard';
 import { FilterDrawer } from '../components/filters/FilterDrawer';
+import { ErrorBanner, ProductGridSkeleton } from '../components/common/ApiStateUi';
 import { getPriceSectionById, PRICE_SECTIONS } from '../data/priceSections';
 import { getProductsByPriceBand } from '../services/productService';
+import { usePriceSectionProducts } from '../services/backendApi';
 import { useProductFilters } from '../hooks/useProductFilters';
 import { formatINR } from '../utils/formatters';
 import { SortOption } from '../types/product';
@@ -13,9 +15,19 @@ import { SortOption } from '../types/product';
 export function PriceDealsPage() {
   const { priceId = '199' } = useParams<{ priceId: string }>();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
 
   const section = getPriceSectionById(priceId);
-  const baseProducts = useMemo(() => getProductsByPriceBand(priceId), [priceId]);
+  const numericSection = Number(priceId) || 199;
+  const backendState = usePriceSectionProducts(
+    numericSection,
+    { limit: 100 },
+    [numericSection, retryKey]
+  );
+
+  const demoFallback = useMemo(() => getProductsByPriceBand(priceId), [priceId]);
+  const baseProducts =
+    backendState.data?.items ?? (backendState.isBackendUnavailable ? demoFallback : []);
 
   const {
     filters,
@@ -115,7 +127,21 @@ export function PriceDealsPage() {
         </div>
 
         {/* Product Grid or Empty State */}
-        {filteredProducts.length === 0 ? (
+        {backendState.isBackendUnavailable && (
+          <div className="mt-4">
+            <ErrorBanner
+              error="Backend unavailable"
+              isBackendUnavailable
+              compact
+              onRetry={() => setRetryKey((k) => k + 1)}
+            />
+          </div>
+        )}
+        {backendState.loading ? (
+          <div className="mt-8">
+            <ProductGridSkeleton count={4} />
+          </div>
+        ) : filteredProducts.length === 0 ? (
           <div className="mt-10 rounded-2xl border border-dashed border-[#EAEAEA] bg-white px-6 py-16 text-center">
             <h2 className="font-display text-lg font-bold text-[#191919]">
               No products currently in this price band
